@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SparRezept – Daten-Analyse</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Fraunces:wght@700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'DM Sans', sans-serif; background: #FAFAF7; color: #1A1A1A; padding: 24px; }
+    
+    h1 { font-family: 'Fraunces', serif; color: #1B4332; font-size: 1.6rem; margin-bottom: 4px; }
+    .subtitle { color: #6B7280; font-size: .9rem; margin-bottom: 24px; }
+    a { color: #2D6A4F; }
+    
+    .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 20px; }
+    .control-group { display: flex; flex-direction: column; gap: 4px; }
+    .control-group label { font-size: .8rem; font-weight: 600; color: #6B7280; }
+    input, select { padding: 8px 12px; border: 2px solid #E8E8E4; border-radius: 8px; font-family: inherit; font-size: .9rem; }
+    input:focus, select:focus { outline: none; border-color: #2D6A4F; }
+    
+    button { padding: 8px 16px; border-radius: 8px; font-family: inherit; font-size: .9rem; font-weight: 600; cursor: pointer; border: none; }
+    .btn-primary { background: #2D6A4F; color: #fff; }
+    .btn-secondary { background: #E8E8E4; color: #1A1A1A; }
+    .btn-accent { background: #E76F51; color: #fff; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    
+    .stats { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+    .stat-card { background: #fff; border: 1px solid #E8E8E4; border-radius: 10px; padding: 14px 18px; min-width: 140px; }
+    .stat-value { font-size: 1.4rem; font-weight: 700; color: #2D6A4F; }
+    .stat-label { font-size: .75rem; color: #6B7280; margin-top: 2px; }
+    
+    .table-wrap { overflow-x: auto; background: #fff; border-radius: 10px; border: 1px solid #E8E8E4; }
+    table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+    th { background: #F3F4F6; padding: 10px 12px; text-align: left; font-weight: 600; position: sticky; top: 0; cursor: pointer; user-select: none; white-space: nowrap; }
+    th:hover { background: #E8E8E4; }
+    th .sort-arrow { margin-left: 4px; font-size: .7rem; }
+    td { padding: 8px 12px; border-top: 1px solid #F3F4F6; }
+    tr:hover { background: #FAFAF7; }
+    
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: .75rem; font-weight: 500; }
+    .tag-deal { background: #FDEAE4; color: #E76F51; }
+    .tag-valid { background: #D8F3DC; color: #2D6A4F; }
+    .tag-expired { background: #FEF2F2; color: #991B1B; }
+    .tag-unknown { background: #F3F4F6; color: #6B7280; }
+    
+    .streich { text-decoration: line-through; color: #991B1B; font-size: .8rem; margin-left: 4px; }
+    .loading { text-align: center; padding: 60px; color: #6B7280; }
+    .empty { text-align: center; padding: 40px; color: #6B7280; }
+    
+    .raw-toggle { margin-top: 20px; }
+    .raw-data { background: #1A1A1A; color: #D8F3DC; padding: 16px; border-radius: 10px; margin-top: 12px; font-family: monospace; font-size: .8rem; max-height: 400px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <h1>🔍 SparRezept Daten-Analyse</h1>
+  <p class="subtitle">Inspiziere und analysiere die Rohdaten der Marktguru-API · <a href="/">← Zurück zur App</a></p>
+
+  <div class="controls">
+    <div class="control-group">
+      <label>PLZ</label>
+      <input type="text" id="plz" maxlength="5" placeholder="z.B. 10115" inputmode="numeric" style="width: 110px" />
+    </div>
+    <div class="control-group">
+      <label>Einzelsuche (optional)</label>
+      <input type="text" id="singleQuery" placeholder="z.B. Hähnchen" style="width: 180px" />
+    </div>
+    <button class="btn-primary" id="btnFetch" onclick="fetchData()">Daten laden</button>
+    <button class="btn-secondary" id="btnExport" onclick="exportCSV()" disabled>📥 CSV Export</button>
+    <button class="btn-accent" id="btnRaw" onclick="toggleRaw()" style="display:none">{ } Rohdaten</button>
+  </div>
+
+  <div class="controls" id="filterControls" style="display:none">
+    <div class="control-group">
+      <label>Filter: Händler</label>
+      <select id="filterHaendler" onchange="renderTable()"><option value="">Alle</option></select>
+    </div>
+    <div class="control-group">
+      <label>Filter: Kategorie</label>
+      <select id="filterKategorie" onchange="renderTable()"><option value="">Alle</option></select>
+    </div>
+    <div class="control-group">
+      <label>Filter: Produkt</label>
+      <input type="text" id="filterProdukt" placeholder="Suchbegriff..." oninput="renderTable()" style="width: 180px" />
+    </div>
+    <div class="control-group">
+      <label>Nur Rabatte</label>
+      <select id="filterDeal" onchange="renderTable()">
+        <option value="">Alle</option>
+        <option value="yes">Nur mit Streichpreis</option>
+        <option value="no">Ohne Streichpreis</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="stats" class="stats" style="display:none"></div>
+  <div id="content"><p class="empty">Gib eine PLZ ein und klicke "Daten laden"</p></div>
+  <div id="rawWrap" class="raw-toggle" style="display:none">
+    <div id="rawData" class="raw-data"></div>
+  </div>
+
+  <script>
+    let allData = [];
+    let sortCol = null;
+    let sortDir = 'asc';
+
+    async function fetchData() {
+      const plz = document.getElementById('plz').value.trim();
+      const single = document.getElementById('singleQuery').value.trim();
+      if (!/^\d{5}$/.test(plz)) { alert('Bitte gültige 5-stellige PLZ eingeben'); return; }
+
+      document.getElementById('btnFetch').disabled = true;
+      document.getElementById('btnFetch').textContent = 'Lade...';
+      document.getElementById('content').innerHTML = '<p class="loading">⏳ Durchsuche Marktguru-API... (kann 10-20 Sek. dauern)</p>';
+
+      try {
+        const url = single
+          ? `/api/offers/search?plz=${plz}&q=${encodeURIComponent(single)}`
+          : `/api/offers?plz=${plz}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        allData = single ? (data.results || []) : (data.offers || []);
+
+        buildFilters();
+        renderStats();
+        renderTable();
+
+        document.getElementById('filterControls').style.display = 'flex';
+        document.getElementById('stats').style.display = 'flex';
+        document.getElementById('btnExport').disabled = false;
+        document.getElementById('btnRaw').style.display = 'inline-block';
+        document.getElementById('rawData').textContent = JSON.stringify(allData, null, 2);
+      } catch (err) {
+        document.getElementById('content').innerHTML = `<p class="empty">❌ Fehler: ${err.message}</p>`;
+      }
+
+      document.getElementById('btnFetch').disabled = false;
+      document.getElementById('btnFetch').textContent = 'Daten laden';
+    }
+
+    function buildFilters() {
+      const haendler = [...new Set(allData.map(o => o.haendler))].sort();
+      const kategorien = [...new Set(allData.map(o => o.kategorie))].sort();
+
+      const hSelect = document.getElementById('filterHaendler');
+      hSelect.innerHTML = '<option value="">Alle</option>' + haendler.map(h => `<option value="${h}">${h}</option>`).join('');
+
+      const kSelect = document.getElementById('filterKategorie');
+      kSelect.innerHTML = '<option value="">Alle</option>' + kategorien.map(k => `<option value="${k}">${k}</option>`).join('');
+    }
+
+    function getFilteredData() {
+      const h = document.getElementById('filterHaendler').value;
+      const k = document.getElementById('filterKategorie').value;
+      const p = document.getElementById('filterProdukt').value.toLowerCase();
+      const d = document.getElementById('filterDeal').value;
+
+      return allData.filter(o => {
+        if (h && o.haendler !== h) return false;
+        if (k && o.kategorie !== k) return false;
+        if (p && !o.produkt.toLowerCase().includes(p)) return false;
+        if (d === 'yes' && !(o.originalPreis && parseFloat(o.originalPreis) > parseFloat(o.preis))) return false;
+        if (d === 'no' && (o.originalPreis && parseFloat(o.originalPreis) > parseFloat(o.preis))) return false;
+        return true;
+      });
+    }
+
+    function renderStats() {
+      const data = allData;
+      const deals = data.filter(o => o.originalPreis && parseFloat(o.originalPreis) > parseFloat(o.preis));
+      const haendlerCount = new Set(data.map(o => o.haendler)).size;
+      const katCount = new Set(data.map(o => o.kategorie)).size;
+      const avgPrice = data.length ? (data.reduce((s, o) => s + parseFloat(o.preis), 0) / data.length).toFixed(2) : '0';
+
+      // Größter Rabatt
+      let maxDiscount = { produkt: '-', pct: 0 };
+      deals.forEach(o => {
+        const pct = Math.round((1 - parseFloat(o.preis) / parseFloat(o.originalPreis)) * 100);
+        if (pct > maxDiscount.pct) maxDiscount = { produkt: o.produkt.substring(0, 25), pct, haendler: o.haendler };
+      });
+
+      document.getElementById('stats').innerHTML = `
+        <div class="stat-card"><div class="stat-value">${data.length}</div><div class="stat-label">Angebote gesamt</div></div>
+        <div class="stat-card"><div class="stat-value">${deals.length}</div><div class="stat-label">Mit Streichpreis</div></div>
+        <div class="stat-card"><div class="stat-value">${haendlerCount}</div><div class="stat-label">Händler</div></div>
+        <div class="stat-card"><div class="stat-value">${katCount}</div><div class="stat-label">Kategorien</div></div>
+        <div class="stat-card"><div class="stat-value">${avgPrice}€</div><div class="stat-label">Ø Preis</div></div>
+        <div class="stat-card"><div class="stat-value">${maxDiscount.pct > 0 ? '-' + maxDiscount.pct + '%' : '-'}</div><div class="stat-label">Größter Rabatt${maxDiscount.pct > 0 ? '<br>' + maxDiscount.produkt : ''}</div></div>
+      `;
+    }
+
+    function renderTable() {
+      const data = getFilteredData();
+      if (!data.length) {
+        document.getElementById('content').innerHTML = '<p class="empty">Keine Angebote mit diesen Filtern gefunden</p>';
+        return;
+      }
+
+      // Sort
+      if (sortCol) {
+        data.sort((a, b) => {
+          let va = a[sortCol] || '';
+          let vb = b[sortCol] || '';
+          if (sortCol === 'preis' || sortCol === 'originalPreis') {
+            va = parseFloat(va) || 0;
+            vb = parseFloat(vb) || 0;
+          }
+          if (va < vb) return sortDir === 'asc' ? -1 : 1;
+          if (va > vb) return sortDir === 'asc' ? 1 : -1;
+          return 0;
+        });
+      }
+
+      const arrow = (col) => sortCol === col ? (sortDir === 'asc' ? '▲' : '▼') : '↕';
+
+      let html = `<p style="font-size:.85rem;color:#6B7280;margin-bottom:8px">${data.length} Ergebnis${data.length !== 1 ? 'se' : ''} angezeigt</p>`;
+      html += '<div class="table-wrap"><table>';
+      html += `<thead><tr>
+        <th onclick="sortBy('produkt')">Produkt <span class="sort-arrow">${arrow('produkt')}</span></th>
+        <th onclick="sortBy('preis')">Preis <span class="sort-arrow">${arrow('preis')}</span></th>
+        <th onclick="sortBy('originalPreis')">Streichpreis <span class="sort-arrow">${arrow('originalPreis')}</span></th>
+        <th onclick="sortBy('haendler')">Händler <span class="sort-arrow">${arrow('haendler')}</span></th>
+        <th onclick="sortBy('kategorie')">Kategorie <span class="sort-arrow">${arrow('kategorie')}</span></th>
+        <th>Status</th>
+        <th onclick="sortBy('gueltigBis')">Gültig bis <span class="sort-arrow">${arrow('gueltigBis')}</span></th>
+      </tr></thead><tbody>`;
+
+      data.forEach(o => {
+        const hasDeal = o.originalPreis && parseFloat(o.originalPreis) > parseFloat(o.preis);
+        const discount = hasDeal ? Math.round((1 - parseFloat(o.preis) / parseFloat(o.originalPreis)) * 100) : 0;
+        const validBis = o.gueltigBis ? new Date(o.gueltigBis) : null;
+        const isExpired = validBis && validBis < new Date();
+        const statusTag = isExpired
+          ? '<span class="tag tag-expired">Abgelaufen</span>'
+          : validBis
+            ? '<span class="tag tag-valid">Gültig</span>'
+            : '<span class="tag tag-unknown">Unbekannt</span>';
+        const dateFmt = validBis ? validBis.toLocaleDateString('de-DE') : '-';
+
+        html += `<tr>
+          <td><strong>${escHtml(o.produkt)}</strong></td>
+          <td><strong>${o.preis}€</strong>${hasDeal ? ` <span class="tag tag-deal">-${discount}%</span>` : ''}</td>
+          <td>${o.originalPreis ? o.originalPreis + '€' : '-'}</td>
+          <td>${escHtml(o.haendler)}</td>
+          <td>${escHtml(o.kategorie)}</td>
+          <td>${statusTag}</td>
+          <td>${dateFmt}</td>
+        </tr>`;
+      });
+
+      html += '</tbody></table></div>';
+      document.getElementById('content').innerHTML = html;
+    }
+
+    function sortBy(col) {
+      if (sortCol === col) {
+        sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        sortCol = col;
+        sortDir = 'asc';
+      }
+      renderTable();
+    }
+
+    function escHtml(s) {
+      const d = document.createElement('div');
+      d.textContent = s;
+      return d.innerHTML;
+    }
+
+    function exportCSV() {
+      const data = getFilteredData();
+      if (!data.length) return;
+
+      const headers = ['Produkt', 'Preis', 'Streichpreis', 'Rabatt %', 'Händler', 'Kategorie', 'Gültig von', 'Gültig bis'];
+      const rows = data.map(o => {
+        const discount = o.originalPreis && parseFloat(o.originalPreis) > parseFloat(o.preis)
+          ? Math.round((1 - parseFloat(o.preis) / parseFloat(o.originalPreis)) * 100) + '%'
+          : '';
+        return [
+          `"${o.produkt.replace(/"/g, '""')}"`,
+          o.preis,
+          o.originalPreis || '',
+          discount,
+          `"${o.haendler}"`,
+          `"${o.kategorie}"`,
+          o.gueltigVon ? new Date(o.gueltigVon).toLocaleDateString('de-DE') : '',
+          o.gueltigBis ? new Date(o.gueltigBis).toLocaleDateString('de-DE') : '',
+        ].join(';');
+      });
+
+      // BOM for Excel UTF-8 compatibility
+      const csv = '\uFEFF' + headers.join(';') + '\n' + rows.join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `sparrezept_angebote_${document.getElementById('plz').value}_${new Date().toISOString().slice(0,10)}.csv`;
+      a.click();
+    }
+
+    function toggleRaw() {
+      const wrap = document.getElementById('rawWrap');
+      wrap.style.display = wrap.style.display === 'none' ? 'block' : 'none';
+    }
+
+    // Enter-Key Support
+    document.getElementById('plz').addEventListener('keydown', e => { if (e.key === 'Enter') fetchData(); });
+    document.getElementById('singleQuery').addEventListener('keydown', e => { if (e.key === 'Enter') fetchData(); });
+  </script>
+</body>
+</html>
