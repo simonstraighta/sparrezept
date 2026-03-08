@@ -354,6 +354,95 @@ async function fetchAllOffers(zipCode) {
   return unique;
 }
 
+// ─── REZEPT-VALIDIERUNG ──────────────────────────────────────
+
+// Normalisiert einen Produktnamen für Fuzzy-Vergleich
+function normalizeForMatch(str) {
+  return str
+    .toLowerCase()
+    .replace(/\d+(g|kg|ml|l|stück|er|x)\b/gi, "")   // Mengenangaben raus
+    .replace(/[^a-zäöüß\s]/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Findet das beste passende echte Angebot für eine Claude-Zutat (Fuzzy-Match)
+function findMatchingOffer(zutatName, realOffers) {
+  const needle = normalizeForMatch(zutatName);
+  const needleWords = needle.split(" ").filter((w) => w.length > 2);
+  if (needleWords.length === 0) return null;
+
+  let bestMatch = null;
+  let bestScore = 0;
+
+  for (const offer of realOffers) {
+    const haystack = normalizeForMatch(offer.produkt);
+    const haystackWords = haystack.split(" ").filter((w) => w.length > 2);
+
+    // Zähle übereinstimmende Wörter in beide Richtungen
+    const matchedNeedle = needleWords.filter((w) => haystack.includes(w)).length;
+    const matchedHay = haystackWords.filter((w) => needle.includes(w)).length;
+
+    // Score: Anteil der übereinstimmenden Wörter
+    const score =
+      needleWords.length > 0
+        ? (matchedNeedle / needleWords.length) * 0.6 +
+          (haystackWords.length > 0 ? matchedHay / haystackWords.length : 0) * 0.4
+        : 0;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestMatch = offer;
+    }
+  }
+
+  // Mindest-Schwellwert: >50% der Wörter müssen übereinstimmen
+  return bestScore >= 0.5 ? bestMatch : null;
+}
+
+// Validiert Rezeptzutaten gegen echte Angebote.
+// Nicht verifizierbare "Angebotszutaten" werden zu weiteren Zutaten degradiert.
+function validateRecipes(recipes, realOffers) {
+  let halluziniert = 0;
+  let verifiziert = 0;
+
+  for (const recipe of recipes) {
+    const verifizierteAngebote = [];
+    const extra = recipe.weitere_zutaten || [];
+
+    for (const zutat of recipe.angebots_zutaten || []) {
+      const match = findMatchingOffer(zutat.name, realOffers);
+      if (match) {
+        // Echte Daten aus dem Marktguru-Datensatz übernehmen
+        verifizierteAngebote.push({
+          name: match.produkt,
+          menge: zutat.menge,
+          preis: match.preis,
+          originalPreis: match.originalPreis || null,
+          haendler: match.haendler,
+          typ: match.typ,
+        });
+        verifiziert++;
+      } else {
+        // Halluziniert → als einfache Zutat ohne Preis einordnen
+        extra.unshift({ name: zutat.name, menge: zutat.menge });
+        halluziniert++;
+      }
+    }
+
+    recipe.angebots_zutaten = verifizierteAngebote;
+    recipe.weitere_zutaten = extra;
+  }
+
+  if (halluziniert > 0) {
+    console.warn(`⚠️  ${halluziniert} halluzinierte Angebotszutaten entfernt, ${verifiziert} verifiziert`);
+  } else {
+    console.log(`✅ Alle ${verifiziert} Angebotszutaten verifiziert`);
+  }
+
+  return recipes;
+}
+
 // ─── API ENDPOINTS ───────────────────────────────────────────
 
 // GET /api/offers?plz=10115
@@ -474,6 +563,10 @@ Regeln:
 
     const recipes = JSON.parse(arrMatch[0]);
     console.log(`✅ ${recipes.length} Rezepte generiert`);
+
+    // Angebotszutaten gegen echte Marktguru-Daten validieren
+    validateRecipes(recipes, offers);
+
     res.json({ recipes });
   } catch (err) {
     console.error("Fehler bei Rezeptgenerierung:", err);
