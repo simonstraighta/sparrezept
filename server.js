@@ -155,6 +155,76 @@ function qualityScore(offer) {
   return score;
 }
 
+// ─── PRODUKTNAME-ANREICHERUNG ────────────────────────────────
+
+function hasUnclearName(offer) {
+  const name = offer.produkt.trim();
+  // Zu kurz um aussagekräftig zu sein
+  if (name.length < 5) return true;
+  // Enthält nur Zahlen, Einheiten und Sonderzeichen
+  if (/^[\d\s.,\-+/()%×x]+([gGkKmMlLcCeEnNsSrRtT]{1,3})?$/.test(name)) return true;
+  // Generische Füllwörter ohne Produktbezug
+  if (/^(angebot|sonderangebot|artikel|produkt|ware|aktion|verschiedene sorten|je packung|je stück|je stk\.?)$/i.test(name)) return true;
+  return false;
+}
+
+async function enrichUnclearOffers(offers) {
+  const unclearIndices = offers.reduce((acc, o, i) => {
+    if (hasUnclearName(o)) acc.push(i);
+    return acc;
+  }, []);
+
+  if (unclearIndices.length === 0) return;
+
+  // Batch auf max. 40 begrenzen
+  const batch = unclearIndices.slice(0, 40);
+  console.log(`🔍 Verifiziere ${batch.length} unklare Produktbezeichnungen via Claude...`);
+
+  const items = batch.map((idx, i) => {
+    const o = offers[idx];
+    const preisInfo = o.originalPreis
+      ? `${o.preis}€ (war ${o.originalPreis}€)`
+      : `${o.preis}€`;
+    return `${i + 1}. Suchbegriff: "${o.suchbegriff || o.kategorie}", Kategorie: ${o.kategorie}, Händler: ${o.haendler}, Preis: ${preisInfo}, Rohbezeichnung: "${o.produkt}"`;
+  }).join("\n");
+
+  try {
+    const msg = await anthropic.messages.create({
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 1000,
+      system:
+        "Du bist Experte für deutsche Discounter-Lebensmittelangebote. Antworte ausschließlich mit validem JSON-Array, kein Markdown.",
+      messages: [
+        {
+          role: "user",
+          content: `Folgende Produkte haben unklare oder unvollständige Bezeichnungen. Leite aus Suchbegriff, Kategorie, Händler und Preis eine konkrete, konsumentenfreundliche Produktbezeichnung auf Deutsch ab (max. 45 Zeichen, keine Wiederholung des Händlernamens):
+
+${items}
+
+Antworte nur mit: [{"nr": 1, "name": "Konkrete Bezeichnung"}, ...]`,
+        },
+      ],
+    });
+
+    const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    const arrMatch = text.match(/\[[\s\S]*\]/);
+    if (!arrMatch) return;
+
+    const enriched = JSON.parse(arrMatch[0]);
+    let count = 0;
+    enriched.forEach(({ nr, name }) => {
+      const offerIdx = batch[nr - 1];
+      if (offerIdx !== undefined && name && name.trim().length > 2) {
+        offers[offerIdx].produkt = name.trim();
+        count++;
+      }
+    });
+    console.log(`✅ ${count} Produktbezeichnungen verbessert`);
+  } catch (err) {
+    console.warn("⚠️ Produktanreicherung fehlgeschlagen (nicht kritisch):", err.message);
+  }
+}
+
 // ─── MARKTGURU API ───────────────────────────────────────────
 
 async function searchMarktguru(query, zipCode, limit = 10) {
@@ -198,7 +268,7 @@ async function fetchAllOffers(zipCode) {
     for (const term of terms) {
       allSearches.push(
         searchMarktguru(term, zipCode, 8).then((results) =>
-          results.map((r) => ({ ...r, kategorie }))
+          results.map((r) => ({ ...r, suchbegriff: r.kategorie, kategorie }))
         )
       );
     }
@@ -277,6 +347,9 @@ async function fetchAllOffers(zipCode) {
   const mitVergleich = unique.filter(o => o.vergleichbareAngebote > 0).length;
   console.log(`📊 Angebots-Statistik:`, kategorien);
   console.log(`   🏷️  Reduziert: ${reduziert} | 📋 Beworben: ${beworben} | 🔄 Mit Preisvergleich: ${mitVergleich}`);
+
+  // Unklare Produktbezeichnungen vor Auslieferung anreichern
+  await enrichUnclearOffers(unique);
 
   return unique;
 }
