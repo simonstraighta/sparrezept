@@ -120,14 +120,24 @@ function cleanDescription(desc) {
     .trim();
 }
 
-function cleanProduktName(brand, description) {
-  const cleanedBrand = cleanBrand(brand);
-  const desc = cleanDescription(description);
-  if (!cleanedBrand) return desc;
-  if (!desc) return cleanedBrand;
-  // Vermeide Dopplung wenn Brand schon in Description steht
-  if (desc.toLowerCase().includes(cleanedBrand.toLowerCase())) return desc;
-  return `${cleanedBrand} ${desc}`;
+function buildProduktName(brandRaw, productName, descriptionRaw) {
+  const brand = cleanBrand(brandRaw);
+  const product = productName?.trim() || "";
+  const desc = cleanDescription(descriptionRaw);
+
+  // item.product.name ist der eigentliche Produkttyp (z.B. "Weiße Bohnen") — Basis des Namens
+  let base = product;
+
+  // Marke voranstellen wenn vorhanden und nicht schon enthalten
+  if (brand && !base.toLowerCase().includes(brand.toLowerCase())) {
+    base = `${brand} ${base}`.trim();
+  }
+
+  // Fallback-Kette wenn product.name leer
+  if (!base) base = desc;
+  if (!base) base = brand;
+
+  return base;
 }
 
 // Prüfe ob ein Angebot aktuell gültig ist
@@ -233,22 +243,12 @@ Antworte nur mit: [{"nr": 1, "name": "Konkrete Bezeichnung"}, ...]`,
 
 // ─── MARKTGURU API ───────────────────────────────────────────
 
-let _rawFieldsLogged = false; // Einmalige Feldinspektion
-
 async function searchMarktguru(query, zipCode, limit = 10) {
   const url = `${MARKTGURU_BASE}?as=web&limit=${limit}&offset=0&q=${encodeURIComponent(query)}&zipCode=${zipCode}`;
   try {
     const res = await fetch(url, { headers: MARKTGURU_HEADERS });
     if (!res.ok) return [];
     const data = await res.json();
-
-    // Einmalig alle verfügbaren Felder eines Roheintrags loggen
-    if (!_rawFieldsLogged && data.results?.length > 0) {
-      _rawFieldsLogged = true;
-      const sample = data.results[0];
-      console.log("🔬 Marktguru Rohfelder:", JSON.stringify(sample, null, 2));
-    }
-
     return (data.results || [])
       .map((item) => {
         const preis = parseFloat(item.price) || 0;
@@ -257,7 +257,7 @@ async function searchMarktguru(query, zipCode, limit = 10) {
         const rabattProzent = istReduziert ? Math.round((1 - preis / originalPreis) * 100) : 0;
 
         return {
-          produkt: cleanProduktName(item.brand?.name, item.description),
+          produkt: buildProduktName(item.brand?.name, item.product?.name, item.description),
           preis: preis.toFixed(2),
           originalPreis: originalPreis ? originalPreis.toFixed(2) : null,
           typ: istReduziert ? "reduziert" : "beworben",
