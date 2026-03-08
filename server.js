@@ -165,6 +165,12 @@ function hasUnclearName(offer) {
   if (/^[\d\s.,\-+/()%×x]+([gGkKmMlLcCeEnNsSrRtT]{1,3})?$/.test(name)) return true;
   // Generische Füllwörter ohne Produktbezug
   if (/^(angebot|sonderangebot|artikel|produkt|ware|aktion|verschiedene sorten|je packung|je stück|je stk\.?)$/i.test(name)) return true;
+  // "Marke Je X g" — Einheitspreisangabe ohne Produkttyp (z.B. "Combino Je 500 g")
+  if (/\bje\s+\d+\s*[gGkKmMlL]/i.test(name)) return true;
+  // "Marke Xg-Packung / Xg-Beutel" — Verpackungshinweis ohne Produkttyp (z.B. "Meine Metzgerei 500-g Packung")
+  if (/\b\d+[\s-][gGkK]\s*[-]?\s*(packung|beutel|dose|becher|karton)\b/i.test(name)) return true;
+  // "Marke X% Fett" — nur Fettgehalt ohne Produkttyp (z.B. "Milbona 12% Fett. Je 200 g")
+  if (/\b\d+[,.]?\d*\s*%\s*fett\b/i.test(name)) return true;
   return false;
 }
 
@@ -227,12 +233,22 @@ Antworte nur mit: [{"nr": 1, "name": "Konkrete Bezeichnung"}, ...]`,
 
 // ─── MARKTGURU API ───────────────────────────────────────────
 
+let _rawFieldsLogged = false; // Einmalige Feldinspektion
+
 async function searchMarktguru(query, zipCode, limit = 10) {
   const url = `${MARKTGURU_BASE}?as=web&limit=${limit}&offset=0&q=${encodeURIComponent(query)}&zipCode=${zipCode}`;
   try {
     const res = await fetch(url, { headers: MARKTGURU_HEADERS });
     if (!res.ok) return [];
     const data = await res.json();
+
+    // Einmalig alle verfügbaren Felder eines Roheintrags loggen
+    if (!_rawFieldsLogged && data.results?.length > 0) {
+      _rawFieldsLogged = true;
+      const sample = data.results[0];
+      console.log("🔬 Marktguru Rohfelder:", JSON.stringify(sample, null, 2));
+    }
+
     return (data.results || [])
       .map((item) => {
         const preis = parseFloat(item.price) || 0;
