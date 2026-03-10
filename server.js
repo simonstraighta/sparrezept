@@ -302,51 +302,6 @@ async function fetchAllOffers(zipCode) {
     return true;
   });
 
-  // ─── PREISVERGLEICH ──────────────────────────────────────
-  // Gruppiere ähnliche Produkte für händlerübergreifenden Vergleich
-  const produktGruppen = {};
-  unique.forEach((o) => {
-    // Normalisiere den Produktnamen für Vergleich
-    const normName = o.produkt
-      .toLowerCase()
-      .replace(/\d+(g|kg|ml|l|stück|er)\b/gi, "") // Mengenangaben entfernen
-      .replace(/[^a-zäöüß\s]/gi, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    
-    // Finde die passende Gruppe (Fuzzy: erste 2 Wörter matchen)
-    const words = normName.split(" ").filter(w => w.length > 2).slice(0, 2).join(" ");
-    if (!words) return;
-    
-    if (!produktGruppen[words]) produktGruppen[words] = [];
-    produktGruppen[words].push(o);
-  });
-
-  // Füge Preisvergleichs-Info hinzu
-  unique.forEach((o) => {
-    const normName = o.produkt
-      .toLowerCase()
-      .replace(/\d+(g|kg|ml|l|stück|er)\b/gi, "")
-      .replace(/[^a-zäöüß\s]/gi, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    const words = normName.split(" ").filter(w => w.length > 2).slice(0, 2).join(" ");
-    
-    const gruppe = produktGruppen[words] || [];
-    const andereHaendler = gruppe.filter(g => g.haendler !== o.haendler);
-    
-    if (andereHaendler.length > 0) {
-      const preise = gruppe.map(g => ({ haendler: g.haendler, preis: g.preis }));
-      const guenstigster = preise.reduce((a, b) => parseFloat(a.preis) < parseFloat(b.preis) ? a : b);
-      o.preisvergleich = preise.sort((a, b) => parseFloat(a.preis) - parseFloat(b.preis));
-      o.istGuenstigster = guenstigster.haendler === o.haendler;
-      o.vergleichbareAngebote = andereHaendler.length;
-    } else {
-      o.preisvergleich = null;
-      o.istGuenstigster = null;
-      o.vergleichbareAngebote = 0;
-    }
-  });
 
   // Sortierung: beste Qualität zuerst, dann günstigste
   unique.sort((a, b) => {
@@ -360,9 +315,8 @@ async function fetchAllOffers(zipCode) {
   unique.forEach(o => { kategorien[o.kategorie] = (kategorien[o.kategorie] || 0) + 1; });
   const reduziert = unique.filter(o => o.typ === "reduziert").length;
   const beworben = unique.filter(o => o.typ === "beworben").length;
-  const mitVergleich = unique.filter(o => o.vergleichbareAngebote > 0).length;
   console.log(`📊 Angebots-Statistik:`, kategorien);
-  console.log(`   🏷️  Reduziert: ${reduziert} | 📋 Beworben: ${beworben} | 🔄 Mit Preisvergleich: ${mitVergleich}`);
+  console.log(`   🏷️  Reduziert: ${reduziert} | 📋 Beworben: ${beworben}`);
 
   // Unklare Produktbezeichnungen vor Auslieferung anreichern
   await enrichUnclearOffers(unique);
@@ -513,8 +467,7 @@ app.post("/api/recipes", async (req, res) => {
     .slice(0, 40)
     .map((o) => {
       const label = o.typ === "reduziert" ? `REDUZIERT -${o.rabattProzent}%` : "Im Prospekt";
-      const vergleich = o.istGuenstigster === true ? " ★ günstigster Preis" : "";
-      return `- ${o.produkt} → ${o.preis}€ bei ${o.haendler} [${label}]${vergleich}`;
+      return `- ${o.produkt} → ${o.preis}€ bei ${o.haendler} [${label}]`;
     })
     .join("\n");
 
@@ -523,13 +476,13 @@ app.post("/api/recipes", async (req, res) => {
 
     const message = await anthropic.messages.create({
       model: "claude-sonnet-4-20250514",
-      max_tokens: 4000,
+      max_tokens: 7000,
       system:
-        "Du bist ein kreativer, deutschsprachiger Koch-Assistent. Antworte AUSSCHLIESSLICH mit validem JSON. Kein Markdown, keine Erklärungen, keine Backticks. Nur das reine JSON-Array.",
+        "Du bist ein deutschsprachiger Koch-Assistent mit fundiertem Wissen aus klassischen Kochbüchern, bewährter Hausmannskost und etablierten Küchenstilen (deutsch, italienisch, mediterran, asiatisch, mexikanisch etc.). Erfinde keine ungewöhnlichen Kombinationen – nutze ausschließlich erprobte, alltagstaugliche Rezeptideen. Antworte AUSSCHLIESSLICH mit validem JSON. Kein Markdown, keine Erklärungen, keine Backticks. Nur das reine JSON-Array.",
       messages: [
         {
           role: "user",
-          content: `Erstelle genau 5 Rezeptvorschläge basierend auf diesen aktuellen Discounter-Angeboten:
+          content: `Erstelle genau 8 Rezeptvorschläge basierend auf diesen aktuellen Discounter-Angeboten:
 
 ${offerList}
 
@@ -560,7 +513,8 @@ Regeln:
 - 4-6 klare, nachvollziehbare Schritte
 - Realistische Kochzeiten
 - Schwierigkeit: Einfach, Mittel oder Anspruchsvoll
-- Abwechslung: verschiedene Küchenstile und Zubereitungsarten`,
+- Abwechslung: verschiedene Küchenstile und Zubereitungsarten (z.B. deutsche Hausmannskost, Pasta, Pfannengericht, Auflauf, Suppe, asiatisch, mediterran)
+- Verwende nur bewährte, klassische Gerichte aus etablierten Küchenstilen – keine experimentellen oder ungewöhnlichen Kombinationen`,
         },
       ],
     });
